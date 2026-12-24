@@ -1,20 +1,28 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "localdev",
+  "productName": "Localdev",
   "version": "0.1.0",
   "identifier": "com.arafatkn.localdev",
   "build": {
     "beforeDevCommand": "bun run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:1430",
     "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "localdev",
-        "width": 800,
-        "height": 600
+        "title": "Localdev",
+        "width": 1000,
+        "height": 700,
+        "minWidth": 560,
+        "minHeight": 380,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 28
+        }
       }
     ],
     "security": {

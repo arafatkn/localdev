@@ -1,160 +1,249 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import AppIcon from "./components/AppIcon.vue";
+import ModalDialog from "./components/ModalDialog.vue";
+import ProjectForm from "./components/ProjectForm.vue";
+import ProjectRow from "./components/ProjectRow.vue";
+import { isActive, projects, type Item } from "./useProjects";
 
-const greetMsg = ref("");
-const name = ref("");
+const isMac = navigator.userAgent.includes("Mac");
 
-async function greet() {
-  // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-  greetMsg.value = await invoke("greet", { name: name.value });
+/** The project being edited, or "new". */
+const editing = ref<Item | "new">();
+const removing = ref<Item>();
+const now = ref(Date.now());
+
+const anyExpanded = computed(() => projects.items.some((i) => i.expanded));
+const summary = computed(() => {
+  const total = projects.items.length;
+  const running = projects.active.length;
+  return running ? `${running} of ${total} running` : "Nothing running";
+});
+
+function confirmRemove() {
+  if (removing.value) void projects.remove(removing.value.project.id);
+  removing.value = undefined;
 }
+
+function onKey(event: KeyboardEvent) {
+  const command = isMac ? event.metaKey : event.ctrlKey && event.shiftKey;
+  if (command && event.key.toLowerCase() === "n" && !editing.value && !removing.value) {
+    event.preventDefault();
+    editing.value = "new";
+  }
+}
+
+let clock: number;
+onMounted(() => {
+  void projects.load();
+  clock = window.setInterval(() => (now.value = Date.now()), 1000);
+  window.addEventListener("keydown", onKey);
+});
+onBeforeUnmount(() => {
+  clearInterval(clock);
+  window.removeEventListener("keydown", onKey);
+});
 </script>
 
 <template>
-  <main class="container">
-    <h1>Welcome to Tauri + Vue</h1>
-
-    <div class="row">
-      <a href="https://vite.dev" target="_blank">
-        <img src="/vite.svg" class="logo vite" alt="Vite logo" />
-      </a>
-      <a href="https://tauri.app" target="_blank">
-        <img src="/tauri.svg" class="logo tauri" alt="Tauri logo" />
-      </a>
-      <a href="https://vuejs.org/" target="_blank">
-        <img src="./assets/vue.svg" class="logo vue" alt="Vue logo" />
-      </a>
+  <header :class="{ mac: isMac }" data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region>
+      <h1 data-tauri-drag-region>Localdev</h1>
+      <span v-if="projects.items.length" class="count" data-tauri-drag-region>{{ summary }}</span>
     </div>
-    <p>Click on the Tauri, Vite, and Vue logos to learn more.</p>
 
-    <form class="row" @submit.prevent="greet">
-      <input id="greet-input" v-model="name" placeholder="Enter a name..." />
-      <button type="submit">Greet</button>
-    </form>
-    <p>{{ greetMsg }}</p>
+    <div class="tools">
+      <template v-if="projects.items.length">
+        <button
+          class="button quiet"
+          :title="anyExpanded ? 'Collapse all' : 'Expand all'"
+          :aria-label="anyExpanded ? 'Collapse all' : 'Expand all'"
+          @click="projects.setAllExpanded(!anyExpanded)"
+        >
+          <AppIcon :name="anyExpanded ? 'collapse' : 'expand'" />
+        </button>
+        <button
+          class="button quiet"
+          title="Compact rows"
+          aria-label="Compact rows"
+          :aria-pressed="projects.compact"
+          @click="projects.compact = !projects.compact"
+        >
+          <AppIcon name="rows" />
+        </button>
+        <button class="button" :disabled="!projects.active.length" @click="projects.stopAll()">Stop all</button>
+        <button class="button" :disabled="projects.active.length === projects.items.length" @click="projects.startAll()">
+          Start all
+        </button>
+      </template>
+      <button v-if="projects.items.length" class="button primary" @click="editing = 'new'">
+        <AppIcon name="plus" />Add project
+      </button>
+    </div>
+  </header>
+
+  <div v-if="projects.error" class="problem" role="alert">
+    <span>{{ projects.error }}</span>
+    <button class="button quiet" aria-label="Dismiss" @click="projects.error = ''"><AppIcon name="close" /></button>
+  </div>
+
+  <main>
+    <ul v-if="projects.items.length" :class="{ compact: projects.compact }">
+      <ProjectRow
+        v-for="item in projects.items"
+        :key="item.project.id"
+        :item="item"
+        :compact="projects.compact"
+        :now="now"
+        @edit="editing = item"
+        @remove="removing = item"
+      />
+    </ul>
+    <div v-else-if="projects.loaded" class="empty">
+      <h2>Run all your projects from one window</h2>
+      <p>Add a project’s folder and the command that starts it. Its output shows up here, next to the others.</p>
+      <button class="button primary" @click="editing = 'new'"><AppIcon name="plus" />Add project</button>
+    </div>
   </main>
+
+  <ProjectForm
+    v-if="editing"
+    :project="editing === 'new' ? undefined : editing.project"
+    :running="editing !== 'new' && isActive(editing)"
+    @close="editing = undefined"
+  />
+
+  <ModalDialog v-if="removing" :title="`Delete ${removing.project.name}?`" @close="removing = undefined">
+    <p class="confirm">
+      {{ isActive(removing) ? "It will be stopped and removed" : "It will be removed" }} from Localdev. The files in
+      {{ removing.project.path }} stay where they are.
+    </p>
+    <div class="choices">
+      <button class="button" autofocus @click="removing = undefined">Cancel</button>
+      <button class="button danger" @click="confirmRemove">Delete project</button>
+    </div>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
-
-.logo.vue:hover {
-  filter: drop-shadow(0 0 2em #249b73);
-}
-
-</style>
-<style>
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
+header {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 16px;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
+/* Room for the window buttons, which sit on top of the page. */
+header.mac {
+  padding-left: 92px;
 }
 
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
+.title {
   display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
+  align-items: baseline;
+  gap: 12px;
 }
 
 h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.problem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 16px 10px;
+  padding: 5px 6px 5px 14px;
+  border-radius: 8px;
+  background: var(--stop-soft);
+  color: var(--stop);
+}
+
+main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+ul {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  height: fit-content;
+  min-height: 100%;
+  margin: 0;
+  padding: 2px 16px 16px;
+  list-style: none;
+}
+
+ul.compact {
+  gap: 4px;
+}
+
+.empty {
+  max-width: 400px;
+  margin: auto;
+  padding: 24px 24px 76px;
   text-align: center;
 }
 
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
+.empty h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
-button {
-  cursor: pointer;
+.empty p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
+.empty .button {
+  margin: auto;
 }
 
-input,
-button {
-  outline: none;
+.confirm {
+  margin: 0 0 20px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-#greet-input {
-  margin-right: 5px;
+.choices {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
+@media (max-width: 680px) {
+  .count {
+    display: none;
   }
 }
-
 </style>
